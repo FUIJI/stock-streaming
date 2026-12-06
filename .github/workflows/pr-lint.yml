@@ -1,0 +1,44 @@
+name: PR lint
+
+# Squash merge (default message: PR title, blank body) turns the title into the commit on master.
+# GitHub appends " (#NNN)", so a 65-character title keeps the commit within 72.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: title + commit messages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 'Title is "<type>: <what>", at most 65 characters'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          re='^(feat|fix|docs|chore|ci|refactor|test|perf|build): .+'
+          if [[ ! $TITLE =~ $re ]] || (( ${#TITLE} > 65 )); then
+            echo "::error::PR title must be '<type>: <what>' (feat|fix|docs|chore|ci|refactor|test|perf|build), max 65 characters: $TITLE"
+            exit 1
+          fi
+
+      - name: No AI attribution in commits or description
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Whole lines only, so text that merely mentions the rule passes.
+          pattern='^(co-authored-by|claude-session):|^[^[:alnum:]]*generated with \[?claude'
+          messages=$(git log --format=%B "$BASE..$HEAD")
+          if printf '%s\n%s\n' "$messages" "$BODY" | grep -inE "$pattern"; then
+            echo "::error::Remove the attribution lines above from the commits or the PR description."
+            exit 1
+          fi
