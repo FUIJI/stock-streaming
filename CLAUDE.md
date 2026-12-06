@@ -55,6 +55,19 @@ ingestion (`TRADE_SINK=api`) → api WS `/internal/ingest` (`TRADE_FEED=ingest`,
 - Shell scripts and SQL must stay LF (enforced via .gitattributes) — they run inside Linux containers.
 - Commit at the end of each working milestone.
 
+## Commits & PRs
+
+- One branch per change (`feat/`, `fix/`, `docs/`, `chore/`, `ci/`), one PR per branch, squash-merged.
+  The PR title becomes the commit on `master`: write it as `<type>: <what>`, at most 65 characters
+  (GitHub appends ` (#NN)`), e.g. `fix: retry news eval on 429`. Types: feat, fix, docs, chore, ci,
+  refactor, test, perf, build; no scope (`feat(api):` is rejected).
+- Commit messages: one short line saying what the commit does; the branch name and PR carry the
+  context. Add a body only when the change cannot be understood without one, two lines at most.
+- PR description: what changed and how it was checked, in 2–4 lines.
+- No AI attribution in commits or PRs (`Co-Authored-By:`, `Claude-Session:`, "Generated with …").
+  `.claude/settings.json` turns it off and the `PR lint` workflow rejects it.
+- Agents prepare the change; the developer reviews the diff and merges the PR.
+
 ## Ports (host)
 
 Redpanda Kafka 19092 (internal: redpanda:9092) · Console 8080 · TimescaleDB 5432 ·
