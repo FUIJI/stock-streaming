@@ -3,8 +3,23 @@
 Real-time US stock market streaming pipeline — from raw trades to a live candlestick
 dashboard — built as a portfolio project on a fully containerized stack.
 
+**Live:** [dashboard](https://stock-streaming.vercel.app) ·
+[API docs](https://api.fuiji-stock.duckdns.org/docs) ·
+[health](https://api.fuiji-stock.duckdns.org/health)
+
 **Stack:** Redpanda (Kafka) · Spark Structured Streaming · TimescaleDB · MinIO ·
-FastAPI · Next.js + lightweight-charts
+FastAPI · Next.js + lightweight-charts · Gemini API (news triage and outlook)
+
+## Two stacks
+
+| | Full stack — `docker-compose.yml` | Lite stack — `docker-compose.prod.yml` |
+|---|---|---|
+| Where | Locally, for development and demos | Production: Oracle Cloud VM (1 GB RAM) + Vercel |
+| Pipeline | ingestion → Redpanda → Spark → TimescaleDB + MinIO | ingestion → API (in-process 1m candles) → Postgres |
+| Memory | ~4–5 GB | 512 MB cap (~135 MB measured) |
+
+Both serve the same candles API and dashboard; the API switches with `TRADE_FEED=kafka|ingest`.
+Alpaca quotes and the news/LLM features are wired into the lite stack only.
 
 ## Architecture
 
@@ -74,6 +89,9 @@ Postgres and host the frontend on Vercel. Measured memory: api ~55 MB, ingestion
 | `GET /quotes?symbols=` | Last price, change vs previous close, day range (Alpaca snapshot + live feed) |
 | `GET /market/status` | `pre` / `regular` / `post` / `closed` + next change, from the exchange calendar |
 | `GET /symbols`, `/symbols/details` | Tracked symbols (with company name and exchange) |
+| `GET /news?symbol=&min_importance=&limit=` | Recent news for tracked symbols with the AI triage (Thai one-line headline, importance, sentiment) and the 5m/30m price reaction |
+| `GET /digest?symbol=` | Per-symbol 3-day outlook card written by the LLM, with live counts and the source articles |
+| `GET /digest/accuracy?symbol=` | How often outlook cards were right after 3 sessions, next to a naive "trend continues" baseline |
 | `GET /health`, `/health/feed` | Liveness + deployed version; data freshness (503 when the feed stalls) |
 
 Includes pre-market and after-hours. Live data comes from Alpaca's free IEX feed; a
@@ -108,14 +126,19 @@ Step-by-step setup and operations: [`docs/runbook.md`](docs/runbook.md) (Thai).
 - **Portable schema:** `001_schema.sql` is plain Postgres; only `002_hypertables.sql`
   needs TimescaleDB. With `CANDLE_ROLLUP=sql` the API builds 5m/1h candles with
   `date_bin()` instead of continuous aggregates (Supabase/Neon don't offer them).
+- **LLM on a free tier:** rules drop roundups before any call; a daily and per-minute quota,
+  a fallback model and 429 back-off keep it inside the limits; looping, leaked-reasoning or
+  garbled answers are rejected before they are stored. Prompts are versioned and checked
+  against a labelled eval set (`api/tests/news_eval/`).
 
 ## Roadmap
 
 - [x] Local stack: ingestion → Redpanda → Spark → TimescaleDB/MinIO → API → dashboard
 - [x] Lite stack for small VMs (`docker-compose.prod.yml`)
 - [x] Alpaca source (real-time IEX trades) + historical 1m backfill
-- [ ] CI/CD (GitHub Actions → GHCR, SSH deploy) — workflows written, first run pending
-- [ ] Deploy: Oracle Cloud VM + Caddy + Vercel — see `docs/runbook.md`
+- [x] CI/CD (GitHub Actions → GHCR, SSH deploy, health-checked rollout and rollback)
+- [x] Deploy: Oracle Cloud VM + Caddy + Vercel — see `docs/runbook.md`
 - [x] Backend hardening: market sessions, quotes, daily candles, reconcile, rate limits
+- [x] News: Alpaca news → rule filter → LLM triage → per-symbol outlook cards, scored against a naive baseline
+- [ ] News alerts in the dashboard
 - [ ] Managed Postgres (Supabase) + watchlists
-- [ ] News summaries + alerts
