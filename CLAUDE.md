@@ -1,14 +1,14 @@
 # Stock Streaming Platform — Project Charter
 
 Real-time US stock streaming platform (portfolio project). Monorepo, one folder = one
-service = one container. Full blueprint: `docs/project-structure-plan.md`.
+service = one container. Original plan (partly outdated): `docs/project-structure-plan.md`.
 
 ## Architecture (data flow)
 
 ```
-[Finnhub WS | Simulator] → ingestion → Redpanda (trades.raw)
+[Alpaca WS | Finnhub WS | Simulator] → ingestion → Redpanda (trades.raw)
     → processing/spark → TimescaleDB (ohlcv_1m + continuous aggregates)
-                       → MinIO (bronze/silver Parquet)
+                       → S3 storage: Silo, a MinIO fork (bronze/silver Parquet)
     → api (FastAPI: REST /candles + WS /ws/{symbol}) → frontend (Next.js dashboard)
 ```
 
@@ -71,4 +71,4 @@ ingestion (`TRADE_SINK=api`) → api WS `/internal/ingest` (`TRADE_FEED=ingest`,
 ## Ports (host)
 
 Redpanda Kafka 19092 (internal: redpanda:9092) · Console 8080 · TimescaleDB 5432 ·
-MinIO 9000/9001 · API 8000 · Frontend 3000
+Silo S3 API 9000 · console 9001 · API 8000 · Frontend 3000

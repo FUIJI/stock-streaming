@@ -1,5 +1,8 @@
 # Project Structure Plan — Stock Streaming Platform
 
+> แผนตั้งต้นก่อนเริ่มเขียนโค้ด บางส่วนเปลี่ยนไปหรือยังไม่ได้ทำ (เช่น Airflow, gold layer)
+> สถานะจริงดูที่ [README](../README.md)
+
 โครงสร้าง monorepo สำหรับแพลตฟอร์ม streaming ข้อมูลหุ้นสหรัฐฯ
 (Redpanda + Spark Structured Streaming + TimescaleDB + MinIO + Airflow + FastAPI + Next.js)
 
