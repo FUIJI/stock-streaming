@@ -24,6 +24,8 @@ def build_session(app_name: str) -> SparkSession:
         .config("spark.hadoop.fs.s3a.path.style.access", "true")
         .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
         .config("spark.sql.shuffle.partitions", "4")
+        # trade_date partitions are UTC dates whatever the machine's timezone
+        .config("spark.sql.session.timeZone", "UTC")
         .getOrCreate()
     )
 
