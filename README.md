@@ -18,8 +18,8 @@ FastAPI · Next.js + lightweight-charts · Gemini API (news triage and outlook)
 | Pipeline | ingestion → Redpanda → Spark → TimescaleDB + MinIO | ingestion → API (in-process 1m candles) → Postgres |
 | Memory | ~4–5 GB | 512 MB cap (~135 MB measured) |
 
-Both serve the same candles API and dashboard; the API switches with `TRADE_FEED=kafka|ingest`.
-Alpaca quotes and the news/LLM features are wired into the lite stack only.
+Both serve the same API and dashboard and read the same `.env` (Alpaca keys, news and LLM
+settings); the API switches with `TRADE_FEED=kafka|ingest`.
 
 ## Architecture
 

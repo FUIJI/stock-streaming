@@ -90,8 +90,13 @@ services:
 
   ingestion:
     build: ./ingestion
+    # .env as is (Alpaca/Finnhub keys, symbols); unset settings use the code's defaults.
+    env_file:
+      - path: .env
+        required: false
     environment:
       TRADE_SOURCE: ${TRADE_SOURCE:-simulator}
+      TRADE_SINK: kafka
       KAFKA_BROKER: redpanda:9092
       TRADES_TOPIC: ${TRADES_TOPIC:-trades.raw}
       SYMBOLS: ${SYMBOLS:-AAPL,MSFT,NVDA,TSLA}
@@ -152,7 +157,14 @@ services:
     build: ./api
     ports:
       - "8000:8000"
+    # .env as is (Alpaca quotes and calendar, news and LLM settings); unset settings use the
+    # code's defaults, which match the lite stack's.
+    env_file:
+      - path: .env
+        required: false
     environment:
+      TRADE_FEED: kafka
+      CANDLE_ROLLUP: timescale
       PG_HOST: timescaledb
       PG_PORT: "5432"
       PG_DB: ${POSTGRES_DB:-stocks}
