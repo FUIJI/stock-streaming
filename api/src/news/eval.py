@@ -150,7 +150,7 @@ def main() -> None:
     if not cases:
         raise SystemExit("No labelled cases on stdin (see tests/news_eval/README.md)")
     print(f"{len(cases)} labelled cases · {args.batch} per call · "
-          f"temperature {os.environ.get('LLM_TEMPERATURE', 'default')}")
+          f"temperature {os.environ.get('LLM_TEMPERATURE', '0.2') or 'model default'}")
     sys.exit(0 if asyncio.run(run(cases, args.runs, args.batch, args.rpm,
                                   args.with_fallback)) else 1)
 

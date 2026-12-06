@@ -106,7 +106,7 @@ class ManagedProvider:
 
 
 def _gemini(key: str, model: str) -> GeminiProvider:
-    temperature = os.environ.get("LLM_TEMPERATURE", "")
+    temperature = os.environ.get("LLM_TEMPERATURE", "0.2")  # Gemma loops at its default
     return GeminiProvider(
         key, model,
         temperature=float(temperature) if temperature else None,
@@ -131,5 +131,5 @@ def managed_provider_from_env() -> ManagedProvider | None:
     if fallback and fallback not in models:
         models.append(fallback)
     quota = Quota(daily_limit=int(os.environ.get("LLM_DAILY_CALL_LIMIT", "200")),
-                  per_minute=int(os.environ.get("LLM_RPM_LIMIT", "10")))
+                  per_minute=int(os.environ.get("LLM_RPM_LIMIT", "2")))
     return ManagedProvider([_gemini(key, m) for m in models], quota)
