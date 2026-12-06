@@ -5,7 +5,7 @@
 
 | รายการ | ค่า |
 |---|---|
-| VM | Oracle Always Free x86_64, user `ubuntu`, IP `140.245.108.27` |
+| VM | Oracle Always Free x86_64, user `ubuntu`, IP `<VM_IP>` |
 | เว็บเรซูเม่ | https://fuiji-stock.duckdns.org (`~/docker/lab`) |
 | API | https://api.fuiji-stock.duckdns.org (`~/docker/stock-streaming`) |
 | Dashboard | Vercel (root directory `frontend/`) |
@@ -81,7 +81,8 @@ rm ~/gh_deploy           # ลบ private key ออกจาก VM หลัง
 Host key ของ VM สำหรับ secret `VM_KNOWN_HOSTS` (อ่านจาก VM เองโดยตรง จึงเชื่อถือได้ที่สุด):
 
 ```bash
-for f in /etc/ssh/ssh_host_*_key.pub; do echo "140.245.108.27,fuiji-stock.duckdns.org $(cut -d' ' -f1,2 "$f")"; done
+VM_IP=<VM_IP>   # แทนด้วย public IP ของ VM
+for f in /etc/ssh/ssh_host_*_key.pub; do echo "$VM_IP,fuiji-stock.duckdns.org $(cut -d' ' -f1,2 "$f")"; done
 ```
 
 copy ผลลัพธ์ทุกบรรทัดไปใส่ `VM_KNOWN_HOSTS` แต่ละบรรทัดใช้ได้ทั้งกับ IP และโดเมน
@@ -94,7 +95,7 @@ copy ผลลัพธ์ทุกบรรทัดไปใส่ `VM_KNOWN_H
 
 | Secret | ค่า |
 |---|---|
-| `VM_HOST` | `140.245.108.27` |
+| `VM_HOST` | `<VM_IP>` |
 | `VM_USER` | `ubuntu` |
 | `VM_SSH_KEY` | private key จากขั้น 1.4 |
 | `VM_KNOWN_HOSTS` | ผลลัพธ์จากคำสั่งในขั้น 1.4 (ไม่ใส่ก็ได้ ระบบจะ scan เองตอน deploy แต่ปลอดภัยน้อยกว่า) |

@@ -17,7 +17,7 @@
 | รายการ | ค่า |
 |---|---|
 | VM | Oracle Always Free, x86_64, 2 vCPU, RAM 956 MiB (ว่าง ~370 MiB), ไม่มี swap, disk ว่าง 40 GB |
-| Public IP | `140.245.108.27` |
+| Public IP | `<VM_IP>` |
 | โดเมน | `fuiji-stock.duckdns.org` (DuckDNS ชี้ sub-subdomain ทุกชื่อมาที่ IP เดียวกันอัตโนมัติ) |
 | ของที่รันอยู่ | `~/docker/lab`: `caddy-proxy` (พอร์ต 80/443) + `resume-site` (nginx) — Caddyfile ใช้ `:80` ยังไม่มี HTTPS |
 | Docker | Compose v5.5.0, user `ubuntu` อยู่ในกลุ่ม `docker` |
