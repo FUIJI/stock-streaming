@@ -1,84 +1,127 @@
 # Stock Streaming Platform
 
-Real-time US stock market streaming pipeline — from raw trades to a live candlestick
-dashboard — built as a portfolio project on a fully containerized stack.
+Live US stock candles, with the news about them sorted by an LLM. A Kafka + Spark streaming
+pipeline for development, plus a lite build of it (no Kafka or Spark) that runs in production
+on a free 1 GB VM.
+
+[![CI](https://github.com/FUIJI/stock-streaming/actions/workflows/ci.yml/badge.svg)](https://github.com/FUIJI/stock-streaming/actions/workflows/ci.yml)
+[![Deploy](https://github.com/FUIJI/stock-streaming/actions/workflows/deploy.yml/badge.svg)](https://github.com/FUIJI/stock-streaming/actions/workflows/deploy.yml)
 
 **Live:** [dashboard](https://stock-streaming.vercel.app) ·
-[API docs](https://api.fuiji-stock.duckdns.org/docs) ·
+[API docs (Swagger)](https://api.fuiji-stock.duckdns.org/docs) ·
 [health](https://api.fuiji-stock.duckdns.org/health)
 
-**Stack:** Redpanda (Kafka) · Spark Structured Streaming · TimescaleDB · MinIO ·
-FastAPI · Next.js + lightweight-charts · Gemini API (news triage and outlook)
+![Dashboard: AAPL 1-minute candles with news markers, and the LLM's 3-day outlook card](docs/images/dashboard.png)
 
-## Two stacks
+## What it does
 
-| | Full stack — `docker-compose.yml` | Lite stack — `docker-compose.prod.yml` |
-|---|---|---|
-| Where | Locally, for development and demos | Production: Oracle Cloud VM (1 GB RAM) + Vercel |
-| Pipeline | ingestion → Redpanda → Spark → TimescaleDB + MinIO | ingestion → API (in-process 1m candles) → Postgres |
-| Memory | ~4–5 GB | 512 MB cap (~135 MB measured) |
+- **Live candles** for AAPL, MSFT, NVDA and TSLA, pre-market and after-hours included. Trades
+  arrive over a WebSocket and become 1-minute OHLCV candles within seconds; 5m and 1h roll
+  up from them, and 1d is Alpaca's daily bars plus today's live roll-up.
+- **News that matters.** Alpaca's news feed is filtered by rules, then an LLM scores each
+  article's importance and per-symbol sentiment and writes a one-line Thai headline (the
+  dashboard is for Thai readers). Stories scored 3+ of 5 get a marker on the chart; 4+ also
+  raise an alert.
+- **A 3-day outlook per symbol.** Up to three times a day, the LLM writes a short card per
+  symbol that sets the news supporting the stock against the news weighing on it, citing
+  each article.
+- **Scored, not just claimed.** Each card is checked against the real price move three
+  sessions later, next to a naive "trend continues" baseline. So far the cards score about
+  the same as the baseline ([live numbers](https://api.fuiji-stock.duckdns.org/digest/accuracy)).
 
-Both serve the same API and dashboard and read the same `.env` (Alpaca keys, news and LLM
-settings); the API switches with `TRADE_FEED=kafka|ingest`.
+## Highlights
+
+| | |
+|---|---|
+| **Streaming** | Kafka (Redpanda) → Spark Structured Streaming: event-time windows, 30 s watermark, idempotent upserts into TimescaleDB |
+| **Data lake** | Medallion layout on S3-compatible storage: raw trades → bronze Parquet, closed candles → silver |
+| **Two deployments, one API** | Full stack for development (~2.4 GB). In production a lite stack aggregates inside the API instead of Spark, capped at 512 MB on a free Oracle Cloud VM |
+| **CI/CD** | GitHub Actions: lint and 260+ tests, images to GHCR, SSH deploy, health-checked rollout, rollback by image tag |
+| **LLM on a free tier** | Rules filter before any call; daily and per-minute quotas; a fallback model; 429 back-off; looping or garbled answers rejected; versioned prompts checked against a labelled eval set |
 
 ## Architecture
 
+Full stack (`docker-compose.yml`, for development and demos):
+
 ```mermaid
 flowchart LR
-    subgraph Sources
-        FH[Finnhub WebSocket]
-        SIM[Trade Simulator]
-    end
-    FH & SIM --> ING[ingestion]
-    ING -->|trades.raw| RP[(Redpanda)]
-    RP --> SPARK[Spark Structured Streaming<br/>1m windows, 30s watermark]
-    SPARK -->|upsert ohlcv_1m| TS[(TimescaleDB<br/>hypertable + caggs)]
-    SPARK -->|Parquet| MINIO[(MinIO<br/>bronze/silver/gold)]
-    TS --> API[FastAPI<br/>REST /candles]
-    RP -->|live trades| API2[FastAPI<br/>WS /ws/symbol]
-    API & API2 --> FE[Next.js Dashboard<br/>lightweight-charts]
+    SRC[Alpaca · Finnhub · simulator] --> ING[ingestion]
+    ING -->|trades.raw| RP[(Redpanda / Kafka)]
+    RP --> AGG[Spark: 1m OHLCV<br/>event time, 30s watermark]
+    RP --> BR[Spark: trades to bronze]
+    AGG -->|upsert every 10s| TS[(TimescaleDB<br/>hypertable + continuous aggregates)]
+    AGG -->|closed candles| S3[(S3 storage · Silo<br/>bronze / silver Parquet)]
+    BR --> S3
+    RP -->|live trades| API[FastAPI<br/>REST + WebSocket]
+    TS --> API
+    API -->|news + AI results| TS
+    NEWS[Alpaca News] --> API
+    API -->|triage + outlook| LLM[Gemini API]
+    API --> FE[Next.js dashboard]
 ```
 
-## Quickstart
+Lite stack (`docker-compose.prod.yml`, production): no Kafka, Spark or object storage. The API
+builds the candles itself with the same watermark rules:
+
+```mermaid
+flowchart LR
+    SRC[Alpaca · Finnhub · simulator] --> ING[ingestion]
+    ING -->|WS /internal/ingest<br/>bearer token| API[FastAPI]
+    API -->|1m candles every 2s<br/>+ news, AI results| PG[(Postgres)]
+    NEWS[Alpaca News] --> API
+    API -->|triage + outlook| LLM[Gemini API]
+    API -->|REST + WS| FE[Next.js on Vercel]
+```
+
+| | Full stack | Lite stack |
+|---|---|---|
+| Where | Locally | Oracle Cloud VM (1 GB RAM) behind Caddy, dashboard on Vercel |
+| Candles | Spark Structured Streaming | `api/src/aggregator.py` |
+| 5m / 1h roll-up | TimescaleDB continuous aggregates | `date_bin()` in SQL (works on any Postgres) |
+| Memory | ~2.4 GB measured | 512 MB cap, ~135 MB measured |
+
+Both serve the same API and dashboard and read the same `.env`; the API switches with
+`TRADE_FEED=kafka|ingest`.
+
+## Run it locally
 
 ```bash
-cp .env.example .env        # defaults work out of the box (simulator mode)
+cp .env.example .env        # works as is: simulated trades, no keys needed
 docker compose up -d --build
 ```
 
 | UI | URL |
 |---|---|
 | Dashboard | http://localhost:3000 |
-| API docs (OpenAPI) | http://localhost:8000/docs |
+| API docs | http://localhost:8000/docs |
 | Redpanda Console | http://localhost:8080 |
-| MinIO Console | http://localhost:9001 |
+| Object storage console (Silo) | http://localhost:9001 |
 
-No market data API key required: by default `TRADE_SOURCE=simulator` generates
-synthetic trades (random walk) so the whole pipeline runs 24/7 — even when US
-markets are closed. For real data set `TRADE_SOURCE=alpaca` + `ALPACA_API_KEY` /
-`ALPACA_API_SECRET` (free IEX feed), or `TRADE_SOURCE=finnhub` + `FINNHUB_API_KEY`.
+By default `TRADE_SOURCE=simulator` generates trades (a random walk), so the whole pipeline
+runs 24/7, even when US markets are closed. For real data set `TRADE_SOURCE=alpaca` with
+`ALPACA_API_KEY` / `ALPACA_API_SECRET` (free IEX feed); add `GEMINI_API_KEY` for the news AI.
+`.env.example` explains every setting.
 
-## Lite stack (production, ~1 GB VM)
+The lite stack runs locally too: `make lite-up` (api, ingestion, Postgres and the dashboard),
+then optionally `make backfill DAYS=5` for history from Alpaca.
 
-The full stack needs ~4–5 GB RAM. `docker-compose.prod.yml` runs the same dashboard
-without Redpanda, Spark or MinIO, in well under 512 MB:
+## Production
 
-```mermaid
-flowchart LR
-    SRC[Alpaca / Finnhub / Simulator] --> ING[ingestion<br/>TRADE_SINK=api]
-    ING -->|WS /internal/ingest<br/>bearer token| API[FastAPI<br/>TRADE_FEED=ingest]
-    API -->|in-memory 1m candles<br/>30s watermark, upsert every 2s| PG[(Postgres<br/>local · Supabase · Neon)]
-    API -->|WS /ws/symbol| FE[Next.js Dashboard]
-    PG -->|REST /candles<br/>5m/1h rolled up in SQL| FE
-```
+- **CI** (`.github/workflows/ci.yml`): ruff and pytest for api and ingestion (with a real
+  Postgres for the integration tests), frontend tests, type check and build, and compose
+  validation. The Spark tests run in their container (see `CLAUDE.md`).
+  `PR lint` checks PR titles and commit messages.
+- **Deploy** (`.github/workflows/deploy.yml`): after CI passes on `master`, build the images
+  to GHCR, pull and restart them on the VM over SSH, then wait until `/health` reports the new
+  version. Rollback: run the workflow with an earlier `image_tag`.
+- **VM**: `deploy/bootstrap.sh` (swap, Docker network), `deploy/caddy/` (HTTPS, `/internal/*`
+  blocked at the edge), `deploy/compose.vm.yml` (Postgres with 32 MB shared buffers and 20
+  connections; memory limits total 512 MB).
+- **Public API**: read-only. REST is rate-limited per IP (120/min, `/health` exempt), live
+  WebSockets are capped per IP and in total, and `/internal/*` is blocked at the edge. The
+  LLM runs only in a background worker, so no request can spend its quota.
 
-```bash
-make lite-up                # api + ingestion + local Postgres + dashboard (profile "local")
-make backfill DAYS=5        # optional: historical 1m bars from Alpaca
-```
-
-Without `--profile local` only `api` + `ingestion` start; point `PG_*` at a managed
-Postgres and host the frontend on Vercel. Measured memory: api ~55 MB, ingestion ~35 MB.
+Setup and operations, step by step: [`docs/runbook.md`](docs/runbook.md) (Thai).
 
 ## API
 
@@ -89,56 +132,51 @@ Postgres and host the frontend on Vercel. Measured memory: api ~55 MB, ingestion
 | `GET /quotes?symbols=` | Last price, change vs previous close, day range (Alpaca snapshot + live feed) |
 | `GET /market/status` | `pre` / `regular` / `post` / `closed` + next change, from the exchange calendar |
 | `GET /symbols`, `/symbols/details` | Tracked symbols (with company name and exchange) |
-| `GET /news?symbol=&min_importance=&limit=` | Recent news for tracked symbols with the AI triage (Thai one-line headline, importance, sentiment) and the 5m/30m price reaction |
-| `GET /digest?symbol=` | Per-symbol 3-day outlook card written by the LLM, with live counts and the source articles |
-| `GET /digest/accuracy?symbol=` | How often outlook cards were right after 3 sessions, next to a naive "trend continues" baseline |
-| `GET /health`, `/health/feed` | Liveness + deployed version; data freshness (503 when the feed stalls) |
+| `GET /news?symbol=&min_importance=&limit=` | Recent news with the AI triage (Thai headline, importance, sentiment) and the 5m/30m price reaction |
+| `GET /digest?symbol=` | The symbol's 3-day outlook card, with live counts and the source articles |
+| `GET /digest/accuracy?symbol=` | How often outlook cards were right after 3 sessions, next to the naive baseline |
+| `GET /health`, `/health/feed` | Liveness and deployed version; data freshness (503 when the feed stalls) |
 
-Includes pre-market and after-hours. Live data comes from Alpaca's free IEX feed; a
-nightly reconcile replaces it with SIP bars (all exchanges) and fills any gaps.
-
-## Deployment
-
-Production runs the lite stack on a free Oracle Cloud VM (1 GB RAM) behind Caddy, with
-the dashboard on Vercel:
-
-- **CI** (`.github/workflows/ci.yml`): ruff + pytest per service, compose validation
-- **Deploy** (`.github/workflows/deploy.yml`): after CI passes on `master`, build images
-  to GHCR, pull + restart on the VM over SSH, then wait for `/health` to report the new
-  version. Rollback = re-run with an earlier `image_tag`.
-- **VM setup**: `deploy/bootstrap.sh` (swap, Docker network), `deploy/caddy/` (HTTPS,
-  `/internal/*` blocked at the edge), `deploy/compose.vm.yml` (Postgres tuned to ~45 MB,
-  512 MB total memory limit)
-
-Step-by-step setup and operations: [`docs/runbook.md`](docs/runbook.md) (Thai).
+Live data comes from Alpaca's free IEX feed; a nightly reconcile replaces it with SIP bars
+(all exchanges) and fills any gaps.
 
 ## Design notes
 
-- **Event-time processing:** Spark aggregates OHLCV with 1-minute event-time windows
-  and a 30s watermark, so late trades still land in the right candle.
-- **Medallion layout on MinIO:** raw trades → bronze Parquet; aggregates → silver.
-- **Serving layer:** TimescaleDB hypertable `ohlcv_1m` with continuous aggregates
+- **Event time, not arrival time.** Candles use 1-minute event-time windows with a 30 s
+  watermark, so a late trade still lands in the right candle.
+- **Two sinks, two output modes.** TimescaleDB gets the forming candle every 10 s (update
+  mode), so the chart moves live. Silver gets each candle once, after its minute closes
+  (append mode, every 5 minutes), so the lake holds only final candles.
+- **Serving layer.** TimescaleDB hypertable `ohlcv_1m` with continuous aggregates
   (`ohlcv_5m`, `ohlcv_1h`) for cheap multi-interval reads.
-- **Environment-aware processing:** Spark for dev; on memory-constrained VMs the API
-  aggregates candles itself (`api/src/aggregator.py`, same watermark semantics) and
-  ingestion pushes trades to it directly instead of through Kafka. On startup it reloads
-  the last two minutes from the DB so a restart mid-minute does not truncate a candle.
-- **Portable schema:** `001_schema.sql` is plain Postgres; only `002_hypertables.sql`
-  needs TimescaleDB. With `CANDLE_ROLLUP=sql` the API builds 5m/1h candles with
-  `date_bin()` instead of continuous aggregates (Supabase/Neon don't offer them).
-- **LLM on a free tier:** rules drop roundups before any call; a daily and per-minute quota,
-  a fallback model and 429 back-off keep it inside the limits; looping, leaked-reasoning or
-  garbled answers are rejected before they are stored. Prompts are versioned and checked
-  against a labelled eval set (`api/tests/news_eval/`).
+- **Fit the environment.** On a 1 GB VM there is no room for Kafka and Spark, so ingestion
+  pushes trades straight to the API, which aggregates them with the same watermark rules
+  and reloads the last two minutes on startup, so a restart mid-minute does not cut a candle.
+- **Portable schema.** `001_schema.sql` is plain Postgres; only `002_hypertables.sql` needs
+  TimescaleDB, so the lite stack should also run on a managed Postgres (Supabase, Neon).
+- **LLM output is untrusted input.** Answers are checked against a schema; looping, leaked
+  reasoning and garbled text are rejected before they are stored. Prompts are versioned and
+  measured on a labelled set of 30 articles (`api/tests/news_eval/`).
+
+## Repository
+
+| Folder | What |
+|---|---|
+| `ingestion/` | Trade sources (Alpaca, Finnhub, simulator) → Kafka or the API |
+| `processing/spark/` | Spark jobs: 1m OHLCV (TimescaleDB + silver), trades → bronze |
+| `api/` | FastAPI: REST, WebSocket, in-process aggregator, news + LLM worker, migrations |
+| `frontend/` | Next.js + lightweight-charts dashboard |
+| `storage/` | TimescaleDB schema, bucket bootstrap |
+| `deploy/` | VM bootstrap, Caddy, production compose overrides |
+| `docs/` | Runbook and per-phase specs (Thai) |
 
 ## Roadmap
 
-- [x] Local stack: ingestion → Redpanda → Spark → TimescaleDB/MinIO → API → dashboard
-- [x] Lite stack for small VMs (`docker-compose.prod.yml`)
-- [x] Alpaca source (real-time IEX trades) + historical 1m backfill
-- [x] CI/CD (GitHub Actions → GHCR, SSH deploy, health-checked rollout and rollback)
-- [x] Deploy: Oracle Cloud VM + Caddy + Vercel — see `docs/runbook.md`
-- [x] Backend hardening: market sessions, quotes, daily candles, reconcile, rate limits
-- [x] News: Alpaca news → rule filter → LLM triage → per-symbol outlook cards, scored against a naive baseline
-- [ ] News alerts in the dashboard
+- [x] Full stack: ingestion → Redpanda → Spark → TimescaleDB + bronze/silver → API → dashboard
+- [x] Lite stack for small VMs, deployed with CI/CD to Oracle Cloud + Vercel
+- [x] Alpaca real-time trades, history backfill, nightly reconcile
+- [x] Market sessions, quotes, daily candles, rate limits
+- [x] News: rule filter → LLM triage → per-symbol outlook cards, scored against a baseline
+- [x] News alerts in the dashboard
 - [ ] Managed Postgres (Supabase) + watchlists
+- [ ] Gold layer (the bucket exists, nothing writes to it yet)
