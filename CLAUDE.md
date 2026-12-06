@@ -21,7 +21,7 @@ ingestion (`TRADE_SINK=api`) → api WS `/internal/ingest` (`TRADE_FEED=ingest`,
 | Folder | Runtime | Notes |
 |---|---|---|
 | `ingestion/` | Python 3.12, uv | `TRADE_SOURCE=simulator\|finnhub\|alpaca` (simulator default, no key) · `TRADE_SINK=kafka\|api` |
-| `processing/spark/` | PySpark, local[*] | 1-min event-time windows, 30s watermark, upsert via foreachBatch |
+| `processing/spark/` | PySpark, local[*] | 1-min event-time windows, 30s watermark, upsert via foreachBatch; closed candles → silver Parquet (append) |
 | `storage/timescale/init/` | SQL | Runs via /docker-entrypoint-initdb.d — only on FIRST boot of the volume; `make clean` to re-init. `001` must stay plain Postgres (lite stack mounts only it) |
 | `storage/minio/` | sh | Bucket bootstrap (bronze/silver/gold) |
 | `api/` | FastAPI, uv | REST reads TimescaleDB; WS consumes trades.raw via aiokafka (`TRADE_FEED=kafka`) or `/internal/ingest` (`ingest`). `CANDLE_ROLLUP=timescale\|sql`. Alpaca REST (`src/alpaca.py`): calendar, quotes, backfill/reconcile (`src/jobs.py`) |
