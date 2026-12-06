@@ -72,6 +72,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Validate full stack (Redpanda, Spark, TimescaleDB, MinIO)
+        run: docker compose -f docker-compose.yml --env-file .env.example config -q
       - name: Validate lite stack (local profile)
         run: docker compose -f docker-compose.prod.yml --env-file .env.example --profile local config -q
       - name: Validate VM override
